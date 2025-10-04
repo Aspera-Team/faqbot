@@ -35,15 +35,35 @@ logging.basicConfig(
 )
 logger = logging.getLogger(__name__)
 
-# Получаем токен бота и админа из переменных окружения
+# Получаем токен бота и админов из переменных окружения
 BOT_TOKEN = os.getenv('BOT_TOKEN')
-ADMIN_ID = int(os.getenv('ADMIN_ID', 0))
+ADMIN_IDS_STR = os.getenv('ADMIN_IDS', '')
+ADMIN_CHAT_ID_STR = os.getenv('ADMIN_CHAT_ID', '')
 
 if not BOT_TOKEN:
     raise ValueError("BOT_TOKEN не найден в переменных окружения!")
 
-if not ADMIN_ID:
-    raise ValueError("ADMIN_ID не найден в переменных окружения!")
+if not ADMIN_IDS_STR:
+    raise ValueError("ADMIN_IDS не найден в переменных окружения!")
+
+# Парсим список ID админов
+try:
+    ADMIN_IDS = [int(admin_id.strip()) for admin_id in ADMIN_IDS_STR.split(',') if admin_id.strip()]
+    if not ADMIN_IDS:
+        raise ValueError("Список ADMIN_IDS пуст!")
+except ValueError as e:
+    raise ValueError(f"Ошибка при парсинге ADMIN_IDS: {e}")
+
+# Парсим ADMIN_CHAT_ID (опционально)
+ADMIN_CHAT_ID = None
+if ADMIN_CHAT_ID_STR:
+    try:
+        ADMIN_CHAT_ID = int(ADMIN_CHAT_ID_STR.strip())
+        logger.info(f"Сообщения от пользователей будут отправляться в чат: {ADMIN_CHAT_ID}")
+    except ValueError:
+        logger.warning(f"Неверный формат ADMIN_CHAT_ID: {ADMIN_CHAT_ID_STR}. Сообщения будут отправляться админам напрямую.")
+else:
+    logger.info("ADMIN_CHAT_ID не указан. Сообщения будут отправляться админам напрямую.")
 
 
 # States для FSM
@@ -58,9 +78,10 @@ class AdminReplyState(StatesGroup):
 class AsperaBot:
     """Упрощенный FAQ бот Aspera"""
     
-    def __init__(self, token: str, admin_id: int):
+    def __init__(self, token: str, admin_ids: list[int], admin_chat_id: int = None):
         self.token = token
-        self.admin_id = admin_id
+        self.admin_ids = admin_ids
+        self.admin_chat_id = admin_chat_id
         
         # Инициализируем менеджеры
         self.config = ConfigManager()
@@ -83,6 +104,7 @@ class AsperaBot:
         self.dp.message(Command("start"))(self.cmd_start)
         self.dp.message(Command("help"))(self.cmd_help)
         self.dp.message(Command("menu"))(self.cmd_menu)
+        self.dp.message(Command("whoami"))(self.cmd_whoami)
         self.dp.message(Command("reply"))(self.cmd_reply)
         self.dp.message(Command("dialogs"))(self.cmd_dialogs)
         
@@ -107,7 +129,7 @@ class AsperaBot:
     async def cmd_help(self, message: types.Message):
         """Обработчик команды /help"""
         help_text = self.config.get_message('help')
-        if message.from_user.id == self.admin_id:
+        if message.from_user.id in self.admin_ids:
             help_text += self.config.get_message('help_admin')
         await message.answer(help_text)
     
@@ -116,9 +138,41 @@ class AsperaBot:
         menu_text = self.config.get_message('menu')
         await message.answer(menu_text, reply_markup=self.keyboard.get_main_keyboard())
     
+    async def cmd_whoami(self, message: types.Message):
+        """Обработчик команды /whoami - показывает информацию о пользователе и чате"""
+        user_id = message.from_user.id
+        username = message.from_user.username or "Нет username"
+        full_name = message.from_user.full_name or "Неизвестно"
+        chat_id = message.chat.id
+        chat_type = message.chat.type
+        
+        # Определяем тип чата
+        chat_type_text = {
+            'private': 'Личный чат',
+            'group': 'Группа',
+            'supergroup': 'Супергруппа',
+            'channel': 'Канал'
+        }.get(chat_type, chat_type)
+        
+        # Проверяем, является ли пользователь админом
+        is_admin = user_id in self.admin_ids
+        admin_status = "✅ Да" if is_admin else "❌ Нет"
+        
+        whoami_text = self.config.get_message(
+            'whoami',
+            full_name=full_name,
+            username=username,
+            user_id=user_id,
+            chat_id=chat_id,
+            chat_type=chat_type_text,
+            admin_status=admin_status
+        )
+        
+        await message.answer(whoami_text)
+    
     async def cmd_reply(self, message: types.Message, state: FSMContext):
         """Команда для ответа админа пользователю"""
-        if message.from_user.id != self.admin_id:
+        if message.from_user.id not in self.admin_ids:
             await message.answer(self.config.get_admin_message('permission_denied'))
             return
         
@@ -145,7 +199,7 @@ class AsperaBot:
     
     async def cmd_dialogs(self, message: types.Message):
         """Команда для просмотра активных диалогов"""
-        if message.from_user.id != self.admin_id:
+        if message.from_user.id not in self.admin_ids:
             await message.answer(self.config.get_admin_message('permission_denied'))
             return
         
@@ -194,9 +248,15 @@ class AsperaBot:
     
     async def process_user_message_to_admin(self, message: types.Message, state: FSMContext):
         """Обработчик сообщения пользователя для админа"""
-        conversation = await self.message_handler.send_user_message_to_admin(
-            self.bot, self.admin_id, message
-        )
+        # Отправляем сообщение в админский чат или всем админам
+        if self.admin_chat_id:
+            conversation = await self.message_handler.send_user_message_to_chat(
+                self.bot, self.admin_chat_id, message
+            )
+        else:
+            conversation = await self.message_handler.send_user_message_to_admins(
+                self.bot, self.admin_ids, message
+            )
         
         if conversation:
             confirmation_text = self.config.get_message('message_sent_confirmation')
@@ -208,7 +268,7 @@ class AsperaBot:
     
     async def process_admin_reply(self, message: types.Message, state: FSMContext):
         """Обработчик ответа админа пользователю"""
-        if message.from_user.id != self.admin_id:
+        if message.from_user.id not in self.admin_ids:
             await message.answer(self.config.get_admin_message('permission_denied'))
             return
         
@@ -257,7 +317,7 @@ class AsperaBot:
 async def main():
     """Главная функция запуска бота"""
     try:
-        bot = AsperaBot(BOT_TOKEN, ADMIN_ID)
+        bot = AsperaBot(BOT_TOKEN, ADMIN_IDS, ADMIN_CHAT_ID)
         await bot.start_polling()
     except KeyboardInterrupt:
         logger.info("Бот остановлен")

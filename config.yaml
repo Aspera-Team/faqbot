@@ -20,6 +20,7 @@ bot:
       • /start - Главное меню
       • /help - Эта справка
       • /menu - Показать меню FAQ
+      • /whoami - Информация о вас и чате
 
       Просто нажимайте на кнопки, чтобы узнать о мессенджере Aspera!
     
@@ -27,6 +28,20 @@ bot:
       👑 <b>Команды админа:</b>
       • /reply &lt;user_id&gt; - Ответить пользователю
       • /dialogs - Показать активные диалоги
+      
+      💡 <b>Совет:</b> Используйте ADMIN_CHAT_ID в .env для отправки всех сообщений в одну группу
+    
+    whoami: |
+      👤 <b>Информация о вас:</b>
+
+      📛 <b>Имя:</b> {full_name}
+      🔖 <b>Username:</b> @{username}
+      🆔 <b>User ID:</b> <code>{user_id}</code>
+
+      💬 <b>Информация о чате:</b>
+      🆔 <b>Chat ID:</b> <code>{chat_id}</code>
+      📂 <b>Тип чата:</b> {chat_type}
+      👑 <b>Админ:</b> {admin_status}
     
     menu: "📋 Выберите раздел FAQ о мессенджере Aspera:"
     
@@ -174,7 +189,9 @@ admin:
       📩 <b>Новое сообщение от пользователя:</b>
 
       👤 <b>Пользователь:</b> {full_name} (@{username})
-      🆔 <b>ID:</b> {user_id}
+      🆔 <b>User ID:</b> {user_id}
+      💬 <b>Chat ID:</b> {chat_id}
+      📂 <b>Тип чата:</b> {chat_type}
       📝 <b>Сообщение:</b>
 
       {message_text}

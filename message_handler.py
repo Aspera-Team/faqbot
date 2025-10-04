@@ -45,30 +45,38 @@ class MessageHandler:
         self.keyboard = keyboard_manager
         self.active_conversations: Dict[int, ConversationData] = {}
     
-    async def send_user_message_to_admin(self, bot: Bot, admin_id: int, 
+    async def send_user_message_to_chat(self, bot: Bot, chat_id: int,
                                        message: Message) -> Optional[ConversationData]:
-        """Отправляет сообщение пользователя админу"""
+        """Отправляет сообщение пользователя в указанный чат (группу или личный чат)"""
         try:
             user_id = message.from_user.id
             username = message.from_user.username
             full_name = message.from_user.full_name
+            chat_id_from = message.chat.id
+            chat_type = message.chat.type
             
+            # Определяем тип чата
+            chat_type_text = {
+                'private': 'Личный чат',
+                'group': 'Группа',
+                'supergroup': 'Супергруппа',
+                'channel': 'Канал'
+            }.get(chat_type, chat_type)
 
             admin_message_text = self.config.get_admin_message(
                 'user_message_template',
                 full_name=full_name,
                 username=username,
                 user_id=user_id,
+                chat_id=chat_id_from,
+                chat_type=chat_type_text,
                 message_text=message.text
             )
             
-            # Отправляем сообщение админу
-            # Send as plain text to avoid Telegram entity parsing errors
-            # Send admin-facing message as plain text to avoid entity parsing errors
+            # Отправляем сообщение в указанный чат
             admin_msg = await bot.send_message(
-                admin_id,
+                chat_id,
                 admin_message_text,
-                
             )
             
             # Создаем и сохраняем данные диалога
@@ -82,11 +90,74 @@ class MessageHandler:
             
             self.active_conversations[user_id] = conversation
             
-            logger.info(f"Сообщение от пользователя {user_id} отправлено админу")
+            logger.info(f"Сообщение от пользователя {user_id} отправлено в чат {chat_id}")
             return conversation
             
         except Exception as e:
-            logger.error(f"Ошибка при отправке сообщения админу: {e}")
+            logger.error(f"Ошибка при отправке сообщения в чат {chat_id}: {e}")
+            return None
+    
+    async def send_user_message_to_admins(self, bot: Bot, admin_ids: list[int], 
+                                         message: Message) -> Optional[ConversationData]:
+        """Отправляет сообщение пользователя всем админам"""
+        try:
+            user_id = message.from_user.id
+            username = message.from_user.username
+            full_name = message.from_user.full_name
+            chat_id = message.chat.id
+            chat_type = message.chat.type
+            
+            # Определяем тип чата
+            chat_type_text = {
+                'private': 'Личный чат',
+                'group': 'Группа',
+                'supergroup': 'Супергруппа',
+                'channel': 'Канал'
+            }.get(chat_type, chat_type)
+
+            admin_message_text = self.config.get_admin_message(
+                'user_message_template',
+                full_name=full_name,
+                username=username,
+                user_id=user_id,
+                chat_id=chat_id,
+                chat_type=chat_type_text,
+                message_text=message.text
+            )
+            
+            # Отправляем сообщение всем админам
+            conversation = None
+            for admin_id in admin_ids:
+                try:
+                    admin_msg = await bot.send_message(
+                        admin_id,
+                        admin_message_text,
+                    )
+                    
+                    # Создаем данные диалога только один раз
+                    if not conversation:
+                        conversation = ConversationData(
+                            user_id=user_id,
+                            username=username,
+                            full_name=full_name,
+                            admin_message_id=admin_msg.message_id,
+                            user_message_id=message.message_id
+                        )
+                    
+                    logger.info(f"Сообщение от пользователя {user_id} отправлено админу {admin_id}")
+                except Exception as e:
+                    logger.error(f"Ошибка при отправке сообщения админу {admin_id}: {e}")
+            
+            if conversation:
+                self.active_conversations[user_id] = conversation
+                logger.info(f"Сообщение от пользователя {user_id} отправлено всем админам")
+                return conversation
+            else:
+                logger.error("Не удалось отправить сообщение ни одному админу")
+                return None
+            
+        except Exception as e:
+            logger.error(f"Ошибка при отправке сообщения админам: {e}")
             return None
     
     async def send_admin_reply_to_user(self, bot: Bot, target_user_id: int, 
@@ -153,9 +224,9 @@ class MessageHandler:
         
         return dialogs_text
     
-    def validate_admin_permissions(self, user_id: int, admin_id: int) -> bool:
+    def validate_admin_permissions(self, user_id: int, admin_ids: list[int]) -> bool:
         """Проверяет права администратора"""
-        return user_id == admin_id
+        return user_id in admin_ids
     
     def parse_reply_command(self, command_text: str) -> Optional[int]:
         """Парсит команду /reply и возвращает user_id"""
