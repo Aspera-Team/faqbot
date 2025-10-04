@@ -37,11 +37,6 @@ bot:
       📛 <b>Имя:</b> {full_name}
       🔖 <b>Username:</b> @{username}
       🆔 <b>User ID:</b> <code>{user_id}</code>
-
-      💬 <b>Информация о чате:</b>
-      🆔 <b>Chat ID:</b> <code>{chat_id}</code>
-      📂 <b>Тип чата:</b> {chat_type}
-      👑 <b>Админ:</b> {admin_status}
     
     menu: "📋 Выберите раздел FAQ о мессенджере Aspera:"
     
@@ -190,22 +185,19 @@ admin:
 
       👤 <b>Пользователь:</b> {full_name} (@{username})
       🆔 <b>User ID:</b> {user_id}
-      💬 <b>Chat ID:</b> {chat_id}
-      📂 <b>Тип чата:</b> {chat_type}
-      📝 <b>Сообщение:</b>
 
+       <b>Сообщение:</b>
       {message_text}
 
       ───────────────────
-      Для ответа используйте команду: /reply {user_id}
+      Для ответа: /reply {user_id}
     
     reply_prompt: |
       💬 <b>Отвечаем пользователю {full_name} (@{username})</b>
-      <b>ID:</b> {user_id}
 
       Напишите ваш ответ:
     
-    reply_sent: "✅ Ответ отправлен пользователю {full_name} (ID: {user_id})"
+    reply_sent: "✅ Ответ отправлен пользователю {full_name}"
     
     user_reply_template: |
       📧 <b>Ответ от администратора:</b>
