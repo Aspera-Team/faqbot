@@ -1,0 +1,31 @@
+version: '3.8'
+
+services:
+  faqbot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: aspera-faqbot
+    restart: unless-stopped
+    environment:
+      # Переменные окружения из файла .env
+      - BOT_TOKEN=${BOT_TOKEN}
+      - ADMIN_IDS=${ADMIN_IDS}
+      - ADMIN_CHAT_ID=${ADMIN_CHAT_ID:-}
+      - DEBUG=${DEBUG:-False}
+    volumes:
+      # Монтируем config.yaml для возможности изменения без пересборки
+      - ./config.yaml:/app/config.yaml:ro
+      # Монтируем логи (опционально)
+      - ./logs:/app/logs
+    networks:
+      - botnet
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  botnet:
+    driver: bridge
