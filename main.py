@@ -1,24 +1,39 @@
+"""
+Упрощенный FAQ бот для мессенджера Aspera.
+Версия 2.1 - data-driven подход с автогенерацией клавиатуры из FAQ.
+
+Особенности:
+- Автоматическая генерация клавиатуры из FAQ секций
+- Упрощенная архитектура без legacy кода
+- Простая реализация без усложнений
+"""
+
 import os
 import asyncio
 import logging
-import yaml
-from pathlib import Path
 from aiogram import Bot, Dispatcher, types
 from aiogram.filters import Command
-from aiogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.context import FSMContext
 from dotenv import load_dotenv
 
+# Импортируем наши модули
+from config_manager import ConfigManager
+from keyboard_manager import KeyboardManager
+from message_handler import MessageHandler
+
 # Загружаем переменные окружения
 load_dotenv()
 
 # Настройка логирования
-logging.basicConfig(level=logging.INFO)
+logging.basicConfig(
+    level=logging.INFO,
+    format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+)
 logger = logging.getLogger(__name__)
 
-# Получаем токен бота из переменных окружения
+# Получаем токен бота и админа из переменных окружения
 BOT_TOKEN = os.getenv('BOT_TOKEN')
 ADMIN_ID = int(os.getenv('ADMIN_ID', 0))
 
@@ -29,7 +44,7 @@ if not ADMIN_ID:
     raise ValueError("ADMIN_ID не найден в переменных окружения!")
 
 
-# States для FSM (Finite State Machine)
+# States для FSM
 class ContactAdminState(StatesGroup):
     waiting_for_message = State()
 
@@ -38,368 +53,214 @@ class AdminReplyState(StatesGroup):
     waiting_for_reply = State()
 
 
-# Словарь для хранения активных диалогов (user_id -> admin_message_id)
-active_conversations = {}
-
-
-def load_faq_data():
-    """Загружает FAQ данные из YAML файла"""
-    try:
-        faq_path = Path(__file__).parent / "faq.yaml"
-        with open(faq_path, 'r', encoding='utf-8') as file:
-            return yaml.safe_load(file)
-    except FileNotFoundError:
-        logger.error("Файл faq.yaml не найден!")
-        return {}
-    except yaml.YAMLError as e:
-        logger.error(f"Ошибка при парсинге YAML: {e}")
-        return {}
-    except Exception as e:
-        logger.error(f"Ошибка при загрузке FAQ: {e}")
-        return {}
-
-# Загружаем FAQ данные из YAML файла
-FAQ_DATA = load_faq_data()
-
-# Инициализация бота и диспетчера
-bot = Bot(token=BOT_TOKEN)
-storage = MemoryStorage()
-dp = Dispatcher(storage=storage)
-
-
-def get_main_keyboard():
-    """Создает главную клавиатуру с FAQ опциями"""
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [
-            InlineKeyboardButton(text="ℹ️ О команде", callback_data="faq_about"),
-            InlineKeyboardButton(text="⚙️ Технологии", callback_data="faq_stack")
-        ],
-        [
-            InlineKeyboardButton(text="🚀 Особенности", callback_data="faq_features"),
-            InlineKeyboardButton(text="� Безопасность", callback_data="faq_security")
-        ],
-        [
-            InlineKeyboardButton(text="� Релиз", callback_data="faq_release"),
-            InlineKeyboardButton(text="🧪 Тестирование", callback_data="faq_testing")
-        ],
-        [
-            InlineKeyboardButton(text="👥 Вакансии", callback_data="faq_team"),
-            InlineKeyboardButton(text="⏱️ Разработка", callback_data="faq_development")
-        ],
-        [
-            InlineKeyboardButton(text="💬 Связаться с админом", callback_data="contact_admin")
-        ]
-    ])
-    return keyboard
-
-
-def get_back_keyboard():
-    """Создает клавиатуру с кнопкой 'Назад'"""
-    keyboard = InlineKeyboardMarkup(inline_keyboard=[
-        [InlineKeyboardButton(text="⬅️ Назад", callback_data="back_to_main")]
-    ])
-    return keyboard
-
-
-@dp.message(Command("start"))
-async def cmd_start(message: types.Message):
-    """Обработчик команды /start"""
-    welcome_text = """👋 Добро пожаловать в FAQ бот мессенджера Aspera!
-
-🚀 Я помогу вам узнать всё о нашем инновационном мессенджере.
-Выберите интересующую вас тему из меню ниже:"""
+class AsperaBot:
+    """Упрощенный FAQ бот Aspera"""
     
-    await message.answer(
-        welcome_text,
-        reply_markup=get_main_keyboard()
-    )
-
-
-@dp.message(Command("help"))
-async def cmd_help(message: types.Message):
-    """Обработчик команды /help"""
-    help_text = """🆘 Справка по боту Aspera
-
-Доступные команды:
-• /start - Главное меню
-• /help - Эта справка
-• /menu - Показать меню FAQ
-
-Просто нажимайте на кнопки, чтобы узнать о мессенджере Aspera!"""
-    
-    # Дополнительная справка для админа
-    if message.from_user.id == ADMIN_ID:
-        help_text += """\n\n👑 Команды админа:
-• /reply <user_id> - Ответить пользователю
-• /dialogs - Показать активные диалоги"""
-    
-    await message.answer(help_text)
-
-
-@dp.message(Command("menu"))
-async def cmd_menu(message: types.Message):
-    """Обработчик команды /menu"""
-    await message.answer(
-        "📋 Выберите раздел FAQ о мессенджере Aspera:",
-        reply_markup=get_main_keyboard()
-    )
-
-
-@dp.callback_query(lambda c: c.data.startswith('faq_'))
-async def process_faq_callback(callback_query: types.CallbackQuery):
-    """Обработчик нажатий на кнопки FAQ"""
-    await callback_query.answer()
-    
-    # Извлекаем ключ FAQ из callback_data
-    faq_key = callback_query.data.replace('faq_', '')
-    
-    if faq_key in FAQ_DATA:
-        faq_item = FAQ_DATA[faq_key]
-        await callback_query.message.edit_text(
-            f"{faq_item['title']}\n\n{faq_item['text']}",
-            reply_markup=get_back_keyboard()
-        )
-    else:
-        await callback_query.message.edit_text(
-            "❌ Раздел не найден",
-            reply_markup=get_back_keyboard()
-        )
-
-
-@dp.callback_query(lambda c: c.data == 'back_to_main')
-async def process_back_callback(callback_query: types.CallbackQuery, state: FSMContext):
-    """Обработчик кнопки 'Назад'"""
-    await callback_query.answer()
-    
-    # Очищаем состояние при возврате в главное меню
-    await state.clear()
-    
-    await callback_query.message.edit_text(
-        "📋 Выберите раздел FAQ о мессенджере Aspera:",
-        reply_markup=get_main_keyboard()
-    )
-
-
-@dp.callback_query(lambda c: c.data == 'contact_admin')
-async def process_contact_admin(callback_query: types.CallbackQuery, state: FSMContext):
-    """Обработчик кнопки 'Связаться с админом'"""
-    await callback_query.answer()
-    
-    await callback_query.message.edit_text(
-        "💬 Напишите ваше сообщение администратору:\n\n"
-        "Опишите вашу проблему или вопрос максимально подробно. "
-        "Администратор получит ваше сообщение и ответит вам.",
-        reply_markup=InlineKeyboardMarkup(inline_keyboard=[
-            [InlineKeyboardButton(text="❌ Отмена", callback_data="back_to_main")]
-        ])
-    )
-    
-    # Устанавливаем состояние ожидания сообщения
-    await state.set_state(ContactAdminState.waiting_for_message)
-
-
-@dp.message(ContactAdminState.waiting_for_message)
-async def process_user_message_to_admin(message: types.Message, state: FSMContext):
-    """Обработчик сообщения пользователя для админа"""
-    user_id = message.from_user.id
-    username = message.from_user.username or "Нет username"
-    full_name = message.from_user.full_name or "Неизвестно"
-    
-    # Формируем сообщение для админа
-    admin_message = f"""📩 Новое сообщение от пользователя:
-
-👤 Пользователь: {full_name} (@{username})
-🆔 ID: {user_id}
-📝 Сообщение:
-
-{message.text}
-
----
-Для ответа используйте команду: /reply {user_id}"""
-    
-    try:
-        # Отправляем сообщение админу
-        admin_msg = await bot.send_message(ADMIN_ID, admin_message)
+    def __init__(self, token: str, admin_id: int):
+        self.token = token
+        self.admin_id = admin_id
         
-        # Сохраняем информацию о диалоге
-        active_conversations[user_id] = {
-            'admin_message_id': admin_msg.message_id,
-            'user_message_id': message.message_id,
-            'username': username,
-            'full_name': full_name
-        }
+        # Инициализируем менеджеры
+        self.config = ConfigManager()
+        self.keyboard = KeyboardManager(self.config)
+        self.message_handler = MessageHandler(self.config, self.keyboard)
         
-        # Подтверждаем пользователю
-        await message.answer(
-            "✅ Ваше сообщение отправлено администратору!\n\n"
-            "Администратор получил ваше обращение и свяжется с вами в ближайшее время.",
-            reply_markup=get_main_keyboard()
-        )
+        # Инициализируем бот и диспетчер
+        self.bot = Bot(token=self.token)
+        self.dp = Dispatcher(storage=MemoryStorage())
         
-        logger.info(f"Сообщение от пользователя {user_id} отправлено админу")
+        # Регистрируем обработчики
+        self._register_handlers()
         
-    except Exception as e:
-        logger.error(f"Ошибка при отправке сообщения админу: {e}")
-        await message.answer(
-            "❌ Произошла ошибка при отправке сообщения администратору. "
-            "Попробуйте позже или используйте другие способы связи.",
-            reply_markup=get_main_keyboard()
-        )
+        logger.info(f"Бот {self.config.get_bot_name()} готов к работе")
     
-    # Очищаем состояние
-    await state.clear()
-
-
-@dp.message(Command("reply"))
-async def cmd_reply(message: types.Message, state: FSMContext):
-    """Команда для ответа админа пользователю"""
-    if message.from_user.id != ADMIN_ID:
-        await message.answer("❌ У вас нет прав для использования этой команды.")
-        return
+    def _register_handlers(self):
+        """Регистрирует обработчики"""
+        # Команды
+        self.dp.message(Command("start"))(self.cmd_start)
+        self.dp.message(Command("help"))(self.cmd_help)
+        self.dp.message(Command("menu"))(self.cmd_menu)
+        self.dp.message(Command("reply"))(self.cmd_reply)
+        self.dp.message(Command("dialogs"))(self.cmd_dialogs)
+        
+        # Callback обработчики
+        self.dp.callback_query(lambda c: c.data.startswith('faq_'))(self.process_faq_callback)
+        self.dp.callback_query(lambda c: c.data == 'back_to_main')(self.process_back_callback)
+        self.dp.callback_query(lambda c: c.data == 'contact_admin')(self.process_contact_admin)
+        
+        # Состояния
+        self.dp.message(ContactAdminState.waiting_for_message)(self.process_user_message_to_admin)
+        self.dp.message(AdminReplyState.waiting_for_reply)(self.process_admin_reply)
+        
+        # Неизвестные сообщения
+        self.dp.message()(self.handle_unknown_message)
     
-    # Извлекаем user_id из команды
-    try:
-        parts = message.text.split()
-        if len(parts) < 2:
-            await message.answer(
-                "❌ Неверный формат команды.\n"
-                "Используйте: /reply <user_id>"
-            )
+    async def cmd_start(self, message: types.Message):
+        """Обработчик команды /start"""
+        welcome_text = self.config.get_message('welcome')
+        await message.answer(welcome_text, reply_markup=self.keyboard.get_main_keyboard())
+        logger.info(f"Пользователь {message.from_user.id} запустил бота")
+    
+    async def cmd_help(self, message: types.Message):
+        """Обработчик команды /help"""
+        help_text = self.config.get_message('help')
+        if message.from_user.id == self.admin_id:
+            help_text += self.config.get_message('help_admin')
+        await message.answer(help_text)
+    
+    async def cmd_menu(self, message: types.Message):
+        """Обработчик команды /menu"""
+        menu_text = self.config.get_message('menu')
+        await message.answer(menu_text, reply_markup=self.keyboard.get_main_keyboard())
+    
+    async def cmd_reply(self, message: types.Message, state: FSMContext):
+        """Команда для ответа админа пользователю"""
+        if message.from_user.id != self.admin_id:
+            await message.answer(self.config.get_admin_message('permission_denied'))
             return
         
-        user_id = int(parts[1])
-        
-        # Проверяем, есть ли активный диалог с этим пользователем
-        if user_id not in active_conversations:
-            await message.answer(
-                f"❌ Активный диалог с пользователем {user_id} не найден.\n"
-                "Возможно, диалог уже завершен или пользователь еще не писал."
-            )
+        user_id = self.message_handler.parse_reply_command(message.text)
+        if not user_id:
+            await message.answer(self.config.get_admin_message('invalid_command_format'))
             return
         
-        # Сохраняем user_id в состоянии
+        conversation = self.message_handler.get_conversation(user_id)
+        if not conversation:
+            await message.answer(self.config.get_admin_message('dialog_not_found', user_id=user_id))
+            return
+        
         await state.update_data(target_user_id=user_id)
         await state.set_state(AdminReplyState.waiting_for_reply)
         
-        user_info = active_conversations[user_id]
-        await message.answer(
-            f"💬 Отвечаем пользователю {user_info['full_name']} (@{user_info['username']})\n"
-            f"ID: {user_id}\n\n"
-            "Напишите ваш ответ:"
+        reply_prompt = self.config.get_admin_message(
+            'reply_prompt',
+            full_name=conversation.full_name,
+            username=conversation.username,
+            user_id=user_id
         )
+        await message.answer(reply_prompt)
+    
+    async def cmd_dialogs(self, message: types.Message):
+        """Команда для просмотра активных диалогов"""
+        if message.from_user.id != self.admin_id:
+            await message.answer(self.config.get_admin_message('permission_denied'))
+            return
         
-    except ValueError:
-        await message.answer(
-            "❌ Неверный формат user_id.\n"
-            "Используйте: /reply <user_id>"
-        )
-    except Exception as e:
-        logger.error(f"Ошибка в команде reply: {e}")
-        await message.answer("❌ Произошла ошибка при обработке команды.")
-
-
-@dp.message(AdminReplyState.waiting_for_reply)
-async def process_admin_reply(message: types.Message, state: FSMContext):
-    """Обработчик ответа админа пользователю"""
-    if message.from_user.id != ADMIN_ID:
-        await message.answer("❌ У вас нет прав для использования этой функции.")
-        return
+        dialogs_text = self.message_handler.format_conversations_list()
+        await message.answer(dialogs_text)
     
-    # Получаем данные из состояния
-    data = await state.get_data()
-    target_user_id = data.get('target_user_id')
+    async def process_faq_callback(self, callback_query: types.CallbackQuery):
+        """Обработчик нажатий на кнопки FAQ"""
+        await callback_query.answer()
+        
+        faq_key = callback_query.data.replace('faq_', '')
+        faq_item = self.config.get_faq_item(faq_key)
+        
+        if faq_item:
+            await callback_query.message.edit_text(
+                f"**{faq_item.title}**\n\n{faq_item.text}",
+                reply_markup=self.keyboard.get_back_keyboard(),
+                parse_mode='Markdown'
+            )
+        else:
+            await callback_query.message.edit_text(
+                self.config.get_message('section_not_found'),
+                reply_markup=self.keyboard.get_back_keyboard()
+            )
     
-    if not target_user_id:
-        await message.answer("❌ Ошибка: не найден ID пользователя для ответа.")
+    async def process_back_callback(self, callback_query: types.CallbackQuery, state: FSMContext):
+        """Обработчик кнопки 'Назад'"""
+        await callback_query.answer()
         await state.clear()
-        return
-    
-    try:
-        # Отправляем ответ пользователю
-        user_message = f"""📧 Ответ от администратора:
-
-{message.text}
-
----
-Если у вас есть дополнительные вопросы, вы можете снова связаться с администратором через меню."""
         
-        await bot.send_message(
-            target_user_id, 
-            user_message,
-            reply_markup=get_main_keyboard()
-        )
-        
-        # Подтверждаем админу
-        user_info = active_conversations.get(target_user_id, {})
-        await message.answer(
-            f"✅ Ответ отправлен пользователю {user_info.get('full_name', 'Unknown')} "
-            f"(ID: {target_user_id})"
-        )
-        
-        # Удаляем диалог из активных (по желанию)
-        # active_conversations.pop(target_user_id, None)
-        
-        logger.info(f"Админ ответил пользователю {target_user_id}")
-        
-    except Exception as e:
-        logger.error(f"Ошибка при отправке ответа пользователю {target_user_id}: {e}")
-        await message.answer(
-            f"❌ Ошибка при отправке ответа пользователю {target_user_id}.\n"
-            f"Возможно, пользователь заблокировал бота."
+        menu_text = self.config.get_message('menu')
+        await callback_query.message.edit_text(
+            menu_text,
+            reply_markup=self.keyboard.get_main_keyboard()
         )
     
-    # Очищаем состояние
-    await state.clear()
-
-
-@dp.message(Command("dialogs"))
-async def cmd_dialogs(message: types.Message):
-    """Команда для просмотра активных диалогов (только для админа)"""
-    if message.from_user.id != ADMIN_ID:
-        await message.answer("❌ У вас нет прав для использования этой команды.")
-        return
+    async def process_contact_admin(self, callback_query: types.CallbackQuery, state: FSMContext):
+        """Обработчик кнопки 'Связаться с админом'"""
+        await callback_query.answer()
+        
+        contact_prompt = self.config.get_message('contact_admin_prompt')
+        await callback_query.message.edit_text(
+            contact_prompt,
+            reply_markup=self.keyboard.get_contact_keyboard()
+        )
+        await state.set_state(ContactAdminState.waiting_for_message)
     
-    if not active_conversations:
-        await message.answer("📭 Активных диалогов нет.")
-        return
+    async def process_user_message_to_admin(self, message: types.Message, state: FSMContext):
+        """Обработчик сообщения пользователя для админа"""
+        conversation = await self.message_handler.send_user_message_to_admin(
+            self.bot, self.admin_id, message
+        )
+        
+        if conversation:
+            confirmation_text = self.config.get_message('message_sent_confirmation')
+        else:
+            confirmation_text = self.config.get_message('message_send_error')
+            
+        await message.answer(confirmation_text, reply_markup=self.keyboard.get_main_keyboard())
+        await state.clear()
     
-    dialogs_text = "📋 Активные диалоги:\n\n"
-    for user_id, info in active_conversations.items():
-        dialogs_text += f"👤 {info['full_name']} (@{info['username']})\n"
-        dialogs_text += f"🆔 ID: {user_id}\n"
-        dialogs_text += f"Для ответа: /reply {user_id}\n\n"
+    async def process_admin_reply(self, message: types.Message, state: FSMContext):
+        """Обработчик ответа админа пользователю"""
+        if message.from_user.id != self.admin_id:
+            await message.answer(self.config.get_admin_message('permission_denied'))
+            return
+        
+        data = await state.get_data()
+        target_user_id = data.get('target_user_id')
+        
+        if not target_user_id:
+            await message.answer("❌ Ошибка: не найден ID пользователя для ответа.")
+            await state.clear()
+            return
+        
+        success = await self.message_handler.send_admin_reply_to_user(
+            self.bot, target_user_id, message.text
+        )
+        
+        if success:
+            conversation = self.message_handler.get_conversation(target_user_id)
+            confirmation = self.config.get_admin_message(
+                'reply_sent',
+                full_name=conversation.full_name if conversation else "Пользователь",
+                user_id=target_user_id
+            )
+        else:
+            confirmation = self.config.get_admin_message('send_error', user_id=target_user_id)
+            
+        await message.answer(confirmation)
+        await state.clear()
     
-    await message.answer(dialogs_text)
-
-
-@dp.message()
-async def handle_unknown_message(message: types.Message, state: FSMContext):
-    """Обработчик неизвестных сообщений"""
-    # Если пользователь в состоянии - не обрабатываем как неизвестное сообщение
-    current_state = await state.get_state()
-    if current_state:
-        return
+    async def handle_unknown_message(self, message: types.Message, state: FSMContext):
+        """Обработчик неизвестных сообщений"""
+        current_state = await state.get_state()
+        if current_state:
+            return
+        
+        unknown_text = self.config.get_message('unknown')
+        await message.answer(unknown_text, reply_markup=self.keyboard.get_main_keyboard())
+        
+        logger.info(f"Пользователь {message.from_user.id} отправил неизвестную команду: {message.text}")
     
-    await message.answer(
-        "🤔 Я вас не понимаю. Используйте меню или команды:\n"
-        "• /start - Главное меню\n"
-        "• /help - Справка\n"
-        "• /menu - Меню FAQ",
-        reply_markup=get_main_keyboard()
-    )
+    async def start_polling(self):
+        """Запускает бота"""
+        logger.info(f"Запуск {self.config.get_bot_name()}...")
+        await self.dp.start_polling(self.bot)
 
 
 async def main():
     """Главная функция запуска бота"""
-    logger.info("Запуск FAQ бота...")
-    
     try:
-        # Запускаем polling
-        await dp.start_polling(bot)
+        bot = AsperaBot(BOT_TOKEN, ADMIN_ID)
+        await bot.start_polling()
+    except KeyboardInterrupt:
+        logger.info("Бот остановлен")
     except Exception as e:
-        logger.error(f"Ошибка при запуске бота: {e}")
-    finally:
-        await bot.session.close()
+        logger.error(f"Ошибка: {e}")
 
 
 if __name__ == "__main__":
