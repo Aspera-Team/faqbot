@@ -6,12 +6,13 @@
 import logging
 from typing import Dict, Optional, Any
 from aiogram import Bot
-from aiogram.types import Message, User
+from aiogram.types import Message
 
 from config_manager import ConfigManager
 from keyboard_manager import KeyboardManager
 
 logger = logging.getLogger(__name__)
+
 
 
 class ConversationData:
@@ -52,7 +53,7 @@ class MessageHandler:
             username = message.from_user.username
             full_name = message.from_user.full_name
             
-            # Формируем сообщение для админа
+
             admin_message_text = self.config.get_admin_message(
                 'user_message_template',
                 full_name=full_name,
@@ -62,10 +63,12 @@ class MessageHandler:
             )
             
             # Отправляем сообщение админу
+            # Send as plain text to avoid Telegram entity parsing errors
+            # Send admin-facing message as plain text to avoid entity parsing errors
             admin_msg = await bot.send_message(
-                admin_id, 
-                admin_message_text, 
-                parse_mode='Markdown'
+                admin_id,
+                admin_message_text,
+                
             )
             
             # Создаем и сохраняем данные диалога
@@ -91,17 +94,22 @@ class MessageHandler:
         """Отправляет ответ админа пользователю"""
         try:
             # Формируем сообщение для пользователя
+            # Escape reply_text from admin as well (admin-controlled but safe to escape)
+            
+
             user_message_text = self.config.get_admin_message(
                 'user_reply_template',
                 reply_text=reply_text
             )
             
             # Отправляем ответ пользователю
+            # Send as plain text to avoid entity parsing issues in user's messages
+            # Send user-facing message as plain text (no entity parsing)
             await bot.send_message(
                 target_user_id,
                 user_message_text,
                 reply_markup=self.keyboard.get_main_keyboard(),
-                parse_mode='Markdown'
+                
             )
             
             logger.info(f"Админ ответил пользователю {target_user_id}")

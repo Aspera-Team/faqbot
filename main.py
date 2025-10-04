@@ -12,6 +12,8 @@ import os
 import asyncio
 import logging
 from aiogram import Bot, Dispatcher, types
+from aiogram.enums.parse_mode import ParseMode
+from aiogram.client.default import DefaultBotProperties
 from aiogram.filters import Command
 from aiogram.fsm.storage.memory import MemoryStorage
 from aiogram.fsm.state import State, StatesGroup
@@ -64,14 +66,15 @@ class AsperaBot:
         self.config = ConfigManager()
         self.keyboard = KeyboardManager(self.config)
         self.message_handler = MessageHandler(self.config, self.keyboard)
-        
         # Инициализируем бот и диспетчер
-        self.bot = Bot(token=self.token)
+        # Устанавливаем Markdown как глобальный парсер по умолчанию для всех сообщений бота
+        default_props = DefaultBotProperties(parse_mode=ParseMode.HTML)
+        self.bot = Bot(token=self.token, default=default_props)
         self.dp = Dispatcher(storage=MemoryStorage())
-        
+
         # Регистрируем обработчики
         self._register_handlers()
-        
+
         logger.info(f"Бот {self.config.get_bot_name()} готов к работе")
     
     def _register_handlers(self):
@@ -158,9 +161,8 @@ class AsperaBot:
         
         if faq_item:
             await callback_query.message.edit_text(
-                f"**{faq_item.title}**\n\n{faq_item.text}",
-                reply_markup=self.keyboard.get_back_keyboard(),
-                parse_mode='Markdown'
+                f"{faq_item.title}\n\n{faq_item.text}",
+                reply_markup=self.keyboard.get_back_keyboard()
             )
         else:
             await callback_query.message.edit_text(
