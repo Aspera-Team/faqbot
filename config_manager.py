@@ -4,9 +4,10 @@ Data-driven подход: все элементы генерируются из 
 """
 
 import yaml
+import json
 import logging
 from pathlib import Path
-from typing import Dict, Optional, Any
+from typing import Dict, Optional, Any, List
 from dataclasses import dataclass
 
 logger = logging.getLogger(__name__)
@@ -23,10 +24,13 @@ class FAQItem:
 class ConfigManager:
     """Упрощенный менеджер конфигурации бота"""
     
-    def __init__(self, config_path: str = "config.yaml"):
+    def __init__(self, config_path: str = "config.yaml", moderators_path: str = "moderators.json"):
         self.config_path = Path(config_path)
+        self.moderators_path = Path(moderators_path)
         self._config: Dict[str, Any] = {}
+        self._moderators_config: Dict[str, Any] = {}
         self.load_config()
+        self.load_moderators_config()
     
     def load_config(self) -> None:
         """Загружает конфигурацию из YAML файла"""
@@ -112,3 +116,91 @@ class ConfigManager:
         """Перезагружает конфигурацию"""
         logger.info("Перезагрузка конфигурации...")
         self.load_config()
+    
+    def load_moderators_config(self) -> None:
+        """Загружает конфигурацию модераторов из JSON файла"""
+        try:
+            if not self.moderators_path.exists():
+                # Создаем файл с пустой конфигурацией
+                self._moderators_config = {"moderators": [], "moderator_groups": []}
+                self.save_moderators_config()
+                logger.info(f"Создан новый файл конфигурации модераторов: {self.moderators_path}")
+                return
+            
+            with open(self.moderators_path, 'r', encoding='utf-8') as file:
+                self._moderators_config = json.load(file)
+                logger.info(f"Конфигурация модераторов загружена из {self.moderators_path}")
+                
+        except json.JSONDecodeError as e:
+            logger.error(f"Ошибка при парсинге JSON: {e}")
+            self._moderators_config = {"moderators": [], "moderator_groups": []}
+        except Exception as e:
+            logger.error(f"Ошибка при загрузке конфигурации модераторов: {e}")
+            self._moderators_config = {"moderators": [], "moderator_groups": []}
+    
+    def save_moderators_config(self) -> bool:
+        """Сохраняет конфигурацию модераторов в JSON файл"""
+        try:
+            with open(self.moderators_path, 'w', encoding='utf-8') as file:
+                json.dump(self._moderators_config, file, indent=2, ensure_ascii=False)
+            logger.info(f"Конфигурация модераторов сохранена в {self.moderators_path}")
+            return True
+        except Exception as e:
+            logger.error(f"Ошибка при сохранении конфигурации модераторов: {e}")
+            return False
+    
+    def get_moderators(self) -> List[int]:
+        """Возвращает список ID модераторов"""
+        return self._moderators_config.get('moderators', [])
+    
+    def get_moderator_groups(self) -> List[int]:
+        """Возвращает список ID групп-модераторов"""
+        return self._moderators_config.get('moderator_groups', [])
+    
+    def add_moderator(self, user_id: int) -> bool:
+        """Добавляет модератора"""
+        moderators = self._moderators_config.get('moderators', [])
+        if user_id not in moderators:
+            moderators.append(user_id)
+            self._moderators_config['moderators'] = moderators
+            return self.save_moderators_config()
+        return False
+    
+    def remove_moderator(self, user_id: int) -> bool:
+        """Удаляет модератора"""
+        moderators = self._moderators_config.get('moderators', [])
+        if user_id in moderators:
+            moderators.remove(user_id)
+            self._moderators_config['moderators'] = moderators
+            return self.save_moderators_config()
+        return False
+    
+    def add_moderator_group(self, group_id: int) -> bool:
+        """Добавляет группу-модератор"""
+        groups = self._moderators_config.get('moderator_groups', [])
+        if group_id not in groups:
+            groups.append(group_id)
+            self._moderators_config['moderator_groups'] = groups
+            return self.save_moderators_config()
+        return False
+    
+    def remove_moderator_group(self, group_id: int) -> bool:
+        """Удаляет группу-модератор"""
+        groups = self._moderators_config.get('moderator_groups', [])
+        if group_id in groups:
+            groups.remove(group_id)
+            self._moderators_config['moderator_groups'] = groups
+            return self.save_moderators_config()
+        return False
+    
+    def is_moderator(self, user_id: int, chat_id: int = None) -> bool:
+        """Проверяет, является ли пользователь модератором"""
+        # Проверяем прямое модераторство
+        if user_id in self.get_moderators():
+            return True
+        
+        # Проверяем, находится ли пользователь в группе-модераторе
+        if chat_id and chat_id in self.get_moderator_groups():
+            return True
+        
+        return False

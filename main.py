@@ -107,6 +107,8 @@ class AsperaBot:
         self.dp.message(Command("whoami"))(self.cmd_whoami)
         self.dp.message(Command("reply"))(self.cmd_reply)
         self.dp.message(Command("dialogs"))(self.cmd_dialogs)
+        self.dp.message(Command("add_moderator"))(self.cmd_add_moderator)
+        self.dp.message(Command("add_group"))(self.cmd_add_group)
         
         # Callback обработчики
         self.dp.callback_query(lambda c: c.data.startswith('faq_'))(self.process_faq_callback)
@@ -171,8 +173,12 @@ class AsperaBot:
         await message.answer(whoami_text)
     
     async def cmd_reply(self, message: types.Message, state: FSMContext):
-        """Команда для ответа админа пользователю"""
-        if message.from_user.id not in self.admin_ids:
+        """Команда для ответа админа/модератора пользователю"""
+        # Проверяем права: админ или модератор
+        is_admin = message.from_user.id in self.admin_ids
+        is_moderator = self.config.is_moderator(message.from_user.id, message.chat.id)
+        
+        if not is_admin and not is_moderator:
             await message.answer(self.config.get_admin_message('permission_denied'))
             return
         
@@ -205,6 +211,66 @@ class AsperaBot:
         
         dialogs_text = self.message_handler.format_conversations_list()
         await message.answer(dialogs_text)
+    
+    async def cmd_add_moderator(self, message: types.Message):
+        """Команда для добавления модератора"""
+        # Проверяем права администратора
+        if message.from_user.id not in self.admin_ids:
+            await message.answer("❌ У вас нет прав для выполнения этой команды.")
+            return
+        
+        # Парсим команду
+        parts = message.text.split()
+        if len(parts) < 2:
+            await message.answer("❌ Использование: /add_moderator <USER_ID>\n\nПример: /add_moderator 123456789")
+            return
+        
+        try:
+            user_id = int(parts[1])
+        except ValueError:
+            await message.answer("❌ Некорректный USER_ID. Должно быть целое число.")
+            return
+        
+        # Проверяем, не является ли пользователь уже модератором
+        if user_id in self.config.get_moderators():
+            await message.answer(f"ℹ️ Пользователь {user_id} уже является модератором.")
+            return
+        
+        # Добавляем модератора
+        if self.config.add_moderator(user_id):
+            await message.answer(f"✅ Пользователь {user_id} добавлен в список модераторов.\n\n"
+                               f"Модератор может отвечать на запросы пользователей, но не имеет прав на управление конфигом.")
+            logger.info(f"Администратор {message.from_user.id} добавил модератора {user_id}")
+        else:
+            await message.answer("❌ Ошибка при добавлении модератора.")
+    
+    async def cmd_add_group(self, message: types.Message):
+        """Команда для добавления группы-модератора"""
+        # Проверяем права администратора
+        if message.from_user.id not in self.admin_ids:
+            await message.answer("❌ У вас нет прав для выполнения этой команды.")
+            return
+        
+        # Проверяем, что команда используется в группе
+        if message.chat.type not in ['group', 'supergroup']:
+            await message.answer("❌ Эта команда работает только в группах.\n\n"
+                               "Добавьте бота в группу и выполните команду там.")
+            return
+        
+        group_id = message.chat.id
+        
+        # Проверяем, не является ли группа уже группой-модератором
+        if group_id in self.config.get_moderator_groups():
+            await message.answer(f"ℹ️ Эта группа уже является группой-модератором.")
+            return
+        
+        # Добавляем группу
+        if self.config.add_moderator_group(group_id):
+            await message.answer(f"✅ Группа добавлена в список групп-модераторов.\n\n"
+                               f"Все участники этой группы теперь могут отвечать на запросы пользователей.")
+            logger.info(f"Администратор {message.from_user.id} добавил группу-модератор {group_id}")
+        else:
+            await message.answer("❌ Ошибка при добавлении группы.")
     
     async def process_faq_callback(self, callback_query: types.CallbackQuery):
         """Обработчик нажатий на кнопки FAQ"""
@@ -267,8 +333,12 @@ class AsperaBot:
         await state.clear()
     
     async def process_admin_reply(self, message: types.Message, state: FSMContext):
-        """Обработчик ответа админа пользователю"""
-        if message.from_user.id not in self.admin_ids:
+        """Обработчик ответа админа/модератора пользователю"""
+        # Проверяем права: админ или модератор
+        is_admin = message.from_user.id in self.admin_ids
+        is_moderator = self.config.is_moderator(message.from_user.id, message.chat.id)
+        
+        if not is_admin and not is_moderator:
             await message.answer(self.config.get_admin_message('permission_denied'))
             return
         
@@ -303,6 +373,12 @@ class AsperaBot:
         if current_state:
             return
         
+        # В группах не отвечаем на неизвестные сообщения
+        if message.chat.type in ['group', 'supergroup']:
+            logger.info(f"Игнорируем сообщение в группе {message.chat.id} от пользователя {message.from_user.id}")
+            return
+        
+        # В личных чатах отправляем сообщение "я вас не понимаю"
         unknown_text = self.config.get_message('unknown')
         await message.answer(unknown_text, reply_markup=self.keyboard.get_main_keyboard())
         
